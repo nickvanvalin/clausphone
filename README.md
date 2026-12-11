@@ -1,5 +1,7 @@
 # ClausPhone
 
+**[▶ Play ClausPhone](https://nickvanvalin.github.io/clausphone/)** in your browser. No download needed.
+
 Santa lost his phone, and you found it.
 
 ClausPhone is a holiday-themed phone home screen you can actually use. Tap the apps to read Santa's texts and email, or open one of the playable mini-games:
