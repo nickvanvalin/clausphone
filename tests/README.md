@@ -11,6 +11,7 @@ These tests open ClausPhone in a real (hidden) Chrome browser, press keys and cl
 | `checks/krampus-pause.js` | Krampus Run's pause: clicking the pause button pauses and clicking Resume carries on; P and Escape each toggle pause exactly once; nothing moves while paused; resuming doesn't skip ahead; Quit goes back to the title without changing the best score or the candy bank; a new run after Quit works. Whether the pause button is shown or hidden is not checked (see Known issues). |
 | `checks/keys.js` | Keys pressed while the phone page has focus (for example right after clicking a volume button) still reach the open game: P pauses and resumes, Escape pauses instead of closing the game, the arrow keys move Krampus, and letting go of a held arrow key on the phone page lets go of it in Elf Hop and Rocket Reindeer too (so the key doesn't get stuck down). Escape still closes normal apps like Notes and Mail. A key message sent by some other window is ignored. |
 | `checks/krampus-audio.js` | Pressing P many times very fast (bursts of 3, 5 and 10 presses) never leaves Krampus Run's sound out of step with the game: sound is stopped while paused and playing while running. |
+| `checks/nicelist-touch.js` | Operation: Nice List with real touch input, on a small phone screen held upright and sideways: the joystick moves the player and letting go stops them, Sneak turns on and off and slows the player, one tap on the map throws exactly one snowball at that spot, Bell, Nap and Sign work, buttons work while the joystick is held, nothing covers the player at the start or at the map edges, and the start button, HUD and controls fit on the screen. On a desktop the touch controls stay hidden until the first touch. |
 
 Most browser tests run twice:
 
@@ -39,7 +40,7 @@ From the project folder:
 node tests/run.js
 ```
 
-Each test prints one line, `PASS` or `FAIL`, with the time it took. A failing test also prints why it failed. Some tests print a `note:` line under their result when something needed a second try (for example `the tap on "Pick it up" was not delivered (no pointer or click event reached the page), tapping again`). That is not a failure, but if you see the same note often, something may be getting slower. At the end you get a summary like `34 passed, 0 failed, 34 total in 115.0s`. The whole run takes about two minutes.
+Each test prints one line, `PASS` or `FAIL`, with the time it took. A failing test also prints why it failed. Some tests print a `note:` line under their result when something needed a second try (for example `the tap on "Pick it up" was not delivered (no pointer or click event reached the page), tapping again`). That is not a failure, but if you see the same note often, something may be getting slower. At the end you get a summary like `58 passed, 0 failed, 58 total in 285.0s`. The whole run takes about five minutes.
 
 Run only some tests by adding part of their name:
 
