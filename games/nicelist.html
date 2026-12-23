@@ -40,7 +40,7 @@ button:focus-visible,input:focus-visible{outline:3px solid var(--amber);outline-
 .tools{margin-left:auto;display:flex;align-items:center;gap:8px}
 #intel{font-size:15px;color:var(--ice);padding:4px 10px;border:1px solid rgba(198,233,255,.3);border-radius:999px;white-space:nowrap}
 .ib{width:44px;height:44px;border-radius:12px;border:2px solid rgba(255,255,255,.18);background:rgba(255,255,255,.06);color:var(--ink);font-weight:700;font-size:20px;display:grid;place-items:center;padding:0}
-.ib:hover{background:rgba(255,255,255,.14)}.ib svg{width:22px;height:22px}
+.ib:hover{background:rgba(255,255,255,.14)}.ib svg{width:22px;height:22px;pointer-events:none}
 #stage{position:relative;flex:1;min-height:0}
 #game{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:crosshair}
 #edge{position:absolute;inset:0;pointer-events:none;opacity:0;transition:opacity .3s}
@@ -669,13 +669,11 @@ let helpFrom=null;
 function startRun(){stopSpeak();releaseJoy();setSneak(false);conf=[];newRun();G.mode='play';audioInit();['ovStart','ovEnd','ovName','ovPause','ovHelp'].forEach(i=>show(i,false));$('edge').classList.remove('on');siren(false);hudCache.c=-1;getSample();cv.focus&&cv.focus()}
 function pause(on){if(on&&G.mode==='play'){G.mode='pause';show('ovPause',true);A.ctx&&A.ctx.suspend().catch(()=>{})}else if(!on&&G.mode==='pause'){G.mode='play';show('ovPause',false);show('ovHelp',false);A.ctx&&A.ctx.resume().catch(()=>{})}}
 function openHelp(){if(G.mode==='play'){pause(true);show('ovPause',false);helpFrom='play'}else helpFrom=null;show('ovHelp',true)}
-$('bHelp').onclick=openHelp;
 $('bHelpClose').onclick=()=>{show('ovHelp',false);if(helpFrom==='play')pause(false)};
-$('bPause').onclick=()=>G.mode==='play'?pause(true):pause(false);
 $('bResume').onclick=()=>pause(false);
 $('bStart').onclick=startRun;$('bAgain').onclick=startRun;
 $('bReset').onclick=()=>{intel={level:1,spots:[],patrols:null,lines:{},note:''};save();newRun();startIntelText();toast('Guard memory wiped. Fresh, gullible guards.')};
-$('bMute').onclick=()=>{A.muted=!A.muted;try{localStorage.setItem(KEY+'.mute',A.muted?'1':'0')}catch(e){}if(A.master)A.master.gain.value=A.muted?0:.8*NPV();if(A.muted)stopSpeak();muteUI()};
+function toggleMute(){A.muted=!A.muted;try{localStorage.setItem(KEY+'.mute',A.muted?'1':'0')}catch(e){}if(A.master)A.master.gain.value=A.muted?0:.8*NPV();if(A.muted)stopSpeak();muteUI()}
 
 function ratingNow(){if(G.outcome==='over')return['Frozen Solid','Caught and turned into a frosty elf-cicle.'];
  if(!G.alarmEver)return['Silent Night','Never triggered the alarm. Not a creature was stirring.'];
@@ -773,7 +771,11 @@ function speak(text,force){if(A.muted&&!force)return;stopSpeak();let started=fal
  setTimeout(async()=>{if(started)return;try{speechSynthesis.cancel()}catch(e){}try{if(!window.claude||typeof window.claude.use!=='function')return;const t=await withTimeout(window.claude.use('tts'),6000);if(t){ttsNS=t;await t.speak(text)}}catch(e){}},1500)}
 
 // ================= INPUT + LOOP =================
-addEventListener('keydown',e=>{if(e.target&&e.target.tagName==='INPUT')return;const k=e.code;keys[k]=true;
+addEventListener('keydown',e=>{if(e.target&&e.target.tagName==='INPUT')return;const k=e.code;
+ // Space on a focused touch button presses that button instead of throwing a bell
+ const padButton=k==='Space'&&e.target&&e.target.closest&&e.target.closest('#acts button');
+ if(padButton){if(!e.isTrusted&&!e.repeat)padButton.click();return} // the browser won't press it for keys passed on by the phone page
+ keys[k]=true;
  if(['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(k))e.preventDefault();
  if(e.repeat)return;
  if(G.mode==='play'){if(k==='Space')throwBell();else if(k==='KeyE')tryE();else if(k==='KeyP'||k==='Escape')pause(true)}
@@ -806,12 +808,20 @@ joyEl.addEventListener('pointermove',e=>{if(e.pointerId===joy.id)moveJoy(e)});
 for(const type of['pointerup','pointercancel','lostpointercapture'])joyEl.addEventListener(type,e=>{if(e.pointerId===joy.id)releaseJoy()});
 
 function setSneak(on){touchSneak=on;$('tSneak').setAttribute('aria-pressed',String(on))}
-// Buttons act on pointerdown, because browsers send no click for a second finger while the first one holds the joystick.
-// A click with no touch just before it comes from a keyboard or a screen reader, so that works too.
-function onPress(id,action){const b=$(id);let lastPress=-1e9;
- b.addEventListener('pointerdown',e=>{if(e.button!==0)return;lastPress=performance.now();b.classList.add('down');action()});
- for(const type of['pointerup','pointercancel','lostpointercapture'])b.addEventListener(type,()=>{lastPress=performance.now();b.classList.remove('down')});
- b.addEventListener('click',()=>{if(performance.now()-lastPress>400)action()})}
+// Browsers send no click for a second finger while the first one holds the joystick, so buttons act on the touch itself.
+// preventDefault stops the click that would follow. That avoids a double press, and keeps the same tap from pressing
+// a button on a card that opens under the finger. Mouse, keyboard and screen readers still use the normal click.
+function onPress(id,action){const b=$(id);
+ b.addEventListener('touchstart',e=>{if(!e.cancelable)return;e.preventDefault();b.classList.add('down');action()},{passive:false});
+ for(const type of['touchend','touchcancel'])b.addEventListener(type,()=>b.classList.remove('down'));
+ b.addEventListener('click',action)}
+// Buttons on the cards act when the finger lifts, so a card can still be scrolled by dragging from a button.
+// touchend only goes to the button where the touch began.
+for(const b of document.querySelectorAll('.ov button'))b.addEventListener('touchend',e=>{if(!e.cancelable)return;e.preventDefault();
+ const t=e.changedTouches[0],r=b.getBoundingClientRect();if(t.clientX>=r.left&&t.clientX<=r.right&&t.clientY>=r.top&&t.clientY<=r.bottom)b.click()});
+onPress('bPause',()=>G.mode==='play'?pause(true):pause(false));
+onPress('bHelp',openHelp);
+onPress('bMute',toggleMute);
 onPress('tSneak',()=>setSneak(!touchSneak));
 onPress('tBell',()=>{mouse.x=P.x+Math.cos(P.face)*320;mouse.y=P.y+Math.sin(P.face)*320;throwBell()});
 onPress('tAct',tryE);

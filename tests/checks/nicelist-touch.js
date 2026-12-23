@@ -108,6 +108,27 @@ function whatCoversPlayer(game) {
   }))));
 }
 
+// Presses one finger on the joystick and checks the game got it, so the next tap is a second finger.
+async function holdJoystick(game, fingers) {
+  const joy = await middleOf(game, '#joy');
+  await fingers.press(1, { x: joy.x + 40, y: joy.y });
+  await game.waitForFunction(() => window.__ONL.joy.x === 1);
+}
+
+// Writes down every change of the game's mode and of the mute button, so a quick double toggle can't go unseen.
+function recordToggles(game) {
+  return game.evaluate(() => {
+    window.__toggles = [];
+    const watch = (id, attribute, name) => new MutationObserver((list) => {
+      for (const _ of list) window.__toggles.push(name);
+    }).observe(document.getElementById(id), { attributes: true, attributeFilter: [attribute] });
+    watch('ovPause', 'class', 'pause card');
+    watch('ovHelp', 'class', 'help card');
+    watch('bMute', 'aria-label', 'mute');
+  });
+}
+const toggles = (game) => game.evaluate(() => window.__toggles.splice(0).join(', '));
+
 const tests = [];
 const forEachScreen = (name, run) => {
   for (const screen of Object.keys(SCREENS)) {
@@ -278,6 +299,117 @@ forEachScreen('everything fits: start button, HUD and controls', async ({ page, 
   const mostHud = screen.width > screen.height ? 60 : 100;
   check(hud.height <= mostHud, `the HUD is ${hud.height} pixels tall, expected at most ${mostHud}`);
 });
+
+forEachScreen('Pause, Help and Mute work once per tap while the joystick is held', async ({ game, fingers }) => {
+  await startRun(game, fingers);
+  await holdJoystick(game, fingers);
+  await recordToggles(game);
+  const mode = () => game.evaluate(() => window.__ONL.G.mode);
+  const cardIsOpen = (id) => game.evaluate((i) => document.getElementById(i).classList.contains('on'), id);
+  const tapWithSecondFinger = async (selector) => {
+    await fingers.tap(2, await middleOf(game, selector));
+    await sleep(500); // time for a late click to arrive
+  };
+
+  await tapWithSecondFinger('#bPause');
+  check(await mode() === 'pause' && await cardIsOpen('ovPause'), 'Pause did nothing while the joystick was held');
+  check(await toggles(game) === 'pause card', 'one tap on Pause changed the pause card more than once');
+  await tapWithSecondFinger('#bResume');
+  check(await mode() === 'play', 'Resume did nothing while the joystick was held');
+  await toggles(game);
+
+  await tapWithSecondFinger('#bHelp');
+  check(await mode() === 'pause' && await cardIsOpen('ovHelp') && !(await cardIsOpen('ovPause')), 'Help did not open while the joystick was held');
+  await tapWithSecondFinger('#bHelpClose');
+  check(await mode() === 'play' && !(await cardIsOpen('ovHelp')), 'Back to the heist did nothing while the joystick was held');
+  await toggles(game);
+
+  const label = () => game.locator('#bMute').getAttribute('aria-label');
+  check(await label() === 'Mute', 'the sound was already off');
+  await tapWithSecondFinger('#bMute');
+  check(await label() === 'Unmute', 'Mute did nothing (or switched twice) while the joystick was held');
+  check(await toggles(game) === 'mute', 'one tap on Mute switched it more than once');
+  await tapWithSecondFinger('#bMute');
+  check(await label() === 'Mute', 'the second tap on Mute did not turn the sound back on');
+  check(await game.evaluate(() => window.__ONL.joy.x === 1), 'the joystick let go during the taps');
+  await fingers.lift(1);
+});
+
+forEachScreen('the tap that opens a card does not press a button on that card', async ({ game, fingers }) => {
+  await startRun(game, fingers);
+  await game.evaluate(() => { window.__manual = true; });
+  for (const [opener, card, closer] of [['#bPause', '#ovPause', '#bResume'], ['#bHelp', '#ovHelp', '#bHelpClose']]) {
+    // stretch the card's button over the whole screen, so it is certain to be under the finger
+    await game.addStyleTag({ content: `${closer}{position:fixed!important;inset:0;z-index:99}` });
+    await fingers.tap(1, await middleOf(game, opener));
+    await sleep(500);
+    check(await game.locator(card).isVisible(), `the tap on ${opener} also pressed ${closer} underneath it`);
+    // a new tap does press it
+    await fingers.tap(1, await middleOf(game, closer));
+    await game.waitForFunction(() => window.__ONL.G.mode === 'play');
+  }
+});
+
+tests.push({
+  name: 'nicelist touch: Space presses a focused touch button',
+  modes: ['http'],
+  run: (t) => onTouchPhone(t, 'landscape', async ({ page, game, fingers }) => {
+    await startRun(game, fingers);
+    await game.evaluate(() => { window.__manual = true; });
+    const state = () => game.evaluate(() => [document.getElementById('tSneak').getAttribute('aria-pressed'), window.__ONL.G.bellsThrown].join(' '));
+    await game.focus('#tSneak');
+    await page.keyboard.press('Space');
+    await sleep(100);
+    check(await state() === 'true 0', `Space on Sneak gave "sneak bells" = ${await state()}, expected true 0`);
+    await game.focus('#tBell');
+    await page.keyboard.press('Space');
+    await sleep(100);
+    check(await state() === 'true 1', `Space on Bell gave "sneak bells" = ${await state()}, expected true 1`);
+    // a Space passed on by the phone page works too
+    await game.focus('#tSneak');
+    await page.evaluate(() => {
+      for (const type of ['keydown', 'keyup']) document.getElementById('frame').contentWindow.postMessage({ npkey: { type, key: ' ', code: 'Space', location: 0, repeat: false, shiftKey: false } }, '*');
+    });
+    await game.waitForFunction(() => document.getElementById('tSneak').getAttribute('aria-pressed') === 'false');
+    check(await state() === 'false 1', 'a passed on Space also threw a bell');
+    // with no button focused it throws a bell
+    await game.evaluate(() => document.activeElement.blur());
+    await page.keyboard.press('Space');
+    await game.waitForFunction(() => window.__ONL.G.bellsThrown === 2);
+  }),
+});
+
+for (const how of ['mouse', 'Enter']) {
+  tests.push({
+    name: `nicelist desktop: after starting with ${how}, Space throws a bell and the HUD buttons work`,
+    modes: ['http'],
+    async run(t) {
+      const page = await openPhone(t);
+      const game = await openGame(page, 'nicelist');
+      await game.evaluate(() => { window.__manual = true; });
+      if (how === 'mouse') await game.click('#bStart');
+      else { await game.focus('#bStart'); await page.keyboard.press('Enter'); }
+      await page.keyboard.press('Space');
+      await sleep(100);
+      check(await game.evaluate(() => window.__ONL.G.bellsThrown) === 1, 'Space did not throw exactly one bell right after the start');
+
+      await recordToggles(game);
+      const press = async (selector) => {
+        if (how === 'mouse') await game.click(selector);
+        else { await game.focus(selector); await page.keyboard.press('Enter'); }
+        await sleep(200);
+        return toggles(game);
+      };
+      check(await press('#bPause') === 'pause card', 'Pause did not switch exactly once');
+      await press('#bResume');
+      check(await press('#bMute') === 'mute', 'Mute did not switch exactly once');
+      await press('#bHelp');
+      check(await game.locator('#ovHelp').isVisible(), 'Help did not open');
+      await press('#bHelpClose');
+      check(await game.evaluate(() => window.__ONL.G.mode) === 'play', 'the run did not go on after closing Help');
+    },
+  });
+}
 
 tests.push({
   name: 'nicelist touch: controls stay hidden on a desktop, and the first touch shows them',
