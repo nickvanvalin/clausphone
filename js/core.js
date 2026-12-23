@@ -109,8 +109,16 @@ function tick(){const n=new Date(),t=N.fmtTime(n);$('clk').textContent=t.replace
 
 // ---------- banner notifications ----------
 let bnT=0,bnFn=null;
-N.banner=(id,title,text,fn)=>{$('bnIcon').innerHTML=N.ICON[id]();$('bnT').textContent=title;$('bnX').textContent=text;bnFn=fn;$('banner').classList.add('on');clearTimeout(bnT);bnT=setTimeout(()=>$('banner').classList.remove('on'),4500)};
+// A banner that opens an app when tapped would close a running game, so it waits (held) until the player leaves the game.
+let onScreen=null,held=null,heldT=0; // onScreen: the last banner shown; held: the newest one waiting
+N.banner=(id,title,text,fn)=>{if(fn&&gameOpen()){held=[id,title,text,fn];return}
+ if(fn)held=null; // this one is newer than a held one
+ onScreen=[id,title,text,fn];$('bnIcon').innerHTML=N.ICON[id]();$('bnT').textContent=title;$('bnX').textContent=text;bnFn=fn;$('banner').classList.add('on');clearTimeout(bnT);bnT=setTimeout(()=>$('banner').classList.remove('on'),4500)};
 $('banner').onclick=()=>{$('banner').classList.remove('on');if(bnFn){if(cur)goHome(true);setTimeout(bnFn,cur?500:0)}};
+// a game opens while such a banner is showing: take it away at once (no slide, it could still be tapped) and hold it
+function holdBanner(){const b=$('banner');if(!bnFn||!b.classList.contains('on'))return;held=onScreen;bnFn=null;clearTimeout(bnT);b.style.transition='none';b.classList.remove('on');b.offsetHeight;b.style.transition=''}
+// show the held banner once the closing animation is over; it keeps waiting if another game is open or the phone is locked
+function showHeldSoon(){clearTimeout(heldT);heldT=setTimeout(()=>{if(held&&!gameOpen()&&$('lock').classList.contains('gone'))N.banner(...held)},700)}
 
 // ---------- global timer (Clock app) ----------
 N.timer={end:null,dur:0,left:0};
@@ -120,7 +128,7 @@ tick();
 // ---------- lock screen ----------
 let passed=false,afterUnlock=null;
 function tryUnlock(then){afterUnlock=then||null;if(N.S.pass&&!passed){showPass();return}unlock()}
-function unlock(){if($('lock').classList.contains('gone'))return;hidePass();if(afterUnlock){const f=afterUnlock;afterUnlock=null;setTimeout(f,380)}$('lock').classList.add('gone');screen.classList.remove('torch');N.startNotifs();$('sbLeft').textContent='';$('home').classList.remove('hid');$('home').classList.add('away');requestAnimationFrame(()=>requestAnimationFrame(()=>$('home').classList.remove('away')));setTimeout(()=>{if(!cur){const f=document.querySelector('.grid .app');f&&f.focus({preventScroll:true})}},400)}
+function unlock(){if($('lock').classList.contains('gone'))return;hidePass();if(afterUnlock){const f=afterUnlock;afterUnlock=null;setTimeout(f,380)}$('lock').classList.add('gone');screen.classList.remove('torch');N.startNotifs();showHeldSoon();$('sbLeft').textContent='';$('home').classList.remove('hid');$('home').classList.add('away');requestAnimationFrame(()=>requestAnimationFrame(()=>$('home').classList.remove('away')));setTimeout(()=>{if(!cur){const f=document.querySelector('.grid .app');f&&f.focus({preventScroll:true})}},400)}
 N.unlock=unlock;
 // passcode (Santa's riddle)
 const CODE='1226',HINTS=['Santa\'s note says: "My one day off each year."','The day after Christmas. Month, then day.','It\'s 1, 2, 2, 6.'];let entry='',fails=0,hintI=0;
@@ -152,7 +160,7 @@ function lockDevice(){passed=false;hidePass();screen.classList.remove('torch');$
 
 // ---------- notifications ----------
 N.notifs=()=>ls.json('npod.notifs',[]);
-N.clearNotifs=app=>{const l=N.notifs().filter(n=>n.app!==app);ls.setj('npod.notifs',l)};
+N.clearNotifs=app=>{if(held&&held[0]===app)held=null;const l=N.notifs().filter(n=>n.app!==app);ls.setj('npod.notifs',l)};
 N.pushNotif=n=>{n.t=Date.now();const l=N.notifs();l.push(n);ls.setj('npod.notifs',l.slice(-20));N.chime('msg');
  if(!$('lock').classList.contains('gone')){lockNote();return}
  N.banner(n.app,n.title,n.text,()=>openApp(n.app,null,n.arg));if(!cur&&!drag&&!jiggle)drawHome()};
@@ -175,7 +183,7 @@ function openApp(id,btn,opts={}){if(cur||jiggle)return;const a=N.APPS[id];if(!a)
  btn=btn||document.querySelector(`.app[data-app="${id}"]`);const s=screen.getBoundingClientRect(),sc=s.width/screen.offsetWidth;let ox=s.width/2,oy=s.height/2;
  if(btn&&btn.offsetParent){const r=btn.getBoundingClientRect();ox=(r.left+r.width/2-s.left)/sc;oy=(r.top+r.height/2-s.top)/sc}
  $('home').classList.add('away');
- if(a.game){screen.classList.add('inapp-game');const land=a.land&&!pod.classList.contains('bare');const go=()=>{frame.style.transformOrigin=land?'50% 50%':`${ox}px ${oy}px`;frame.src=a.game;frame.classList.add('on','opening');frame.addEventListener('animationend',()=>frame.classList.remove('opening'),{once:true})};
+ if(a.game){holdBanner();screen.classList.add('inapp-game');const land=a.land&&!pod.classList.contains('bare');const go=()=>{frame.style.transformOrigin=land?'50% 50%':`${ox}px ${oy}px`;frame.src=a.game;frame.classList.add('on','opening');frame.addEventListener('animationend',()=>frame.classList.remove('opening'),{once:true})};
   if(land){pod.classList.add('land');fit();pod.animate([{transform:'rotate(90deg) scale(.85)'},{transform:'none'}],{duration:450,easing:'cubic-bezier(.2,.8,.2,1)'});setTimeout(go,420)}else go()}
  else{screen.classList.toggle('lightapp',id!=='calc');view.style.background='';view.replaceChildren();try{N.VIEWS[id](view,opts)}catch(err){console.error(err)}view.style.transformOrigin=`${ox}px ${oy-20}px`;view.classList.add('on','opening');view.addEventListener('animationend',()=>view.classList.remove('opening'),{once:true})}}
 N.openApp=openApp;
@@ -185,7 +193,7 @@ function goHome(quick){if(!$('lock').classList.contains('gone'))return;if(jiggle
  const was=cur;cur=null;N.stopFns.forEach(f=>{try{f()}catch(e){}});N.stopFns=[];
  frame.classList.remove('on');frame.src='about:blank';view.classList.remove('on');view.replaceChildren();screen.classList.remove('inapp-game','lightapp');pod.classList.remove('inapp');
  if(pod.classList.contains('land')){pod.classList.remove('land');fit();pod.animate([{transform:'rotate(-90deg) scale(.85)'},{transform:'none'}],{duration:450,easing:'cubic-bezier(.2,.8,.2,1)'})}
- drawHome();$('home').classList.add('away');requestAnimationFrame(()=>requestAnimationFrame(()=>$('home').classList.remove('away')));
+ drawHome();showHeldSoon();$('home').classList.add('away');requestAnimationFrame(()=>requestAnimationFrame(()=>$('home').classList.remove('away')));
  if(!quick)setTimeout(()=>{const b=document.querySelector(`.app[data-app="${was}"]`);b&&b.offsetParent&&b.focus({preventScroll:true})},350)}
 N.goHome=goHome;
 N.switchApp=(id,opts)=>{if(cur===id&&!opts)return;goHome(true);setTimeout(()=>openApp(id,null,opts||{}),80)};
